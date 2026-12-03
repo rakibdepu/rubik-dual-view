@@ -506,6 +506,27 @@ body {
       .btn { font-size: 11px; padding: 8px 6px; }
       .cube-move { font-size: 10.5px; padding: 8px 2px; }
     }
+    .algo-hint {
+      display: block;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid rgba(139, 92, 246, 0.32);
+      background: rgba(139, 92, 246, 0.08);
+      text-align: center;
+    }
+    .algo-hint[hidden] { display: none; }
+    .algo-stage {
+      font-size: 10px;
+      font-weight: 850;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #6d28d9;
+      margin-bottom: 6px;
+    }
+    .algo-line {
+      font: 800 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #1e1b4b;
+    }
   </style>
 </head>
 <body>
@@ -519,6 +540,7 @@ body {
         </div>
       </div>
       <div class="stats">
+	    <div class="algo-hint" id="algoHint" hidden></div>
         <div class="stat"><span class="stat-label">Moves</span><span class="stat-value" id="moveCount">0</span></div>
         <div class="stat"><span class="stat-label">State</span><span class="stat-value" id="stateLabel">Solved</span></div>
         <div class="stat"><span class="stat-label">Queue</span><span class="stat-value" id="queueCount">0</span></div>
@@ -703,6 +725,61 @@ body {
     const tiltBtn = document.getElementById('tiltBtn');
     const introBtn = document.getElementById('introBtn');
     const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+	const algoHintEl = document.getElementById('algoHint');
+let centerSlot = {};
+
+const nz = p => (p.x ? 1 : 0) + (p.y ? 1 : 0) + (p.z ? 1 : 0);
+const faceKey = (axis, sign) => `${axis}${sign > 0 ? '+' : '-'}`;
+
+// Each stage's layer covers every sticker that must be solved for that stage.
+// Stages are checked in order, so each one includes all earlier ones.
+const STAGE_DEFS = [
+  { name: 'White Cross', algs: ["F' R' D' R F2"],
+    layer: c => c.pos.y === 1 && nz(c.pos) === 2 },
+  { name: 'White Corners', algs: ["R' D' R D"],
+    layer: c => c.pos.y === 1 },
+  { name: 'Second Layer', algs: ["U R U' R' U' F' U F", "U' L' U L U F U' F'"],
+    layer: c => c.pos.y !== -1 },
+  { name: 'Yellow Cross', algs: ["F R U R' U' F'"],
+    layer: c => c.pos.y === -1 && nz(c.pos) === 2 && c.normalAxis === 'y' },
+  { name: 'Yellow Edges', algs: ["R U R' U R U2 R' U"],
+    layer: c => c.pos.y === -1 && nz(c.pos) === 2 },
+  { name: 'Yellow Corners', algs: ["U R U' L' U R' U' L"],
+    layer: () => true },
+];
+
+function nodeSolved(i) {
+  const c = nodes[i].cube;
+  return nodeColors[i] === nodeColors[centerSlot[faceKey(c.normalAxis, c.normalSign)]];
+}
+
+function stagesCompleted() {
+  let done = 0;
+  for (const def of STAGE_DEFS) {
+    const ok = nodes.every((n, i) => !def.layer(n.cube) || nodeSolved(i));
+    if (!ok) break;
+    done++;
+  }
+  return done;
+}
+
+function updateAlgoHint() {
+  const idx = stagesCompleted();
+  if (idx >= STAGE_DEFS.length) { algoHintEl.hidden = true; return; }
+  const def = STAGE_DEFS[idx];
+  algoHintEl.hidden = false;
+  algoHintEl.replaceChildren();
+  const label = document.createElement('div');
+  label.className = 'algo-stage';
+  label.textContent = `Stage ${idx + 1} · ${def.name}`;
+  algoHintEl.appendChild(label);
+  for (const alg of def.algs) {
+    const line = document.createElement('div');
+    line.className = 'algo-line';
+    line.textContent = alg;
+    algoHintEl.appendChild(line);
+  }
+}
 
     let moveQueue = [], history = [], future = [], activeMove = null, introRunning = false, clearFutureOnNextUserMove = false;
 
@@ -957,6 +1034,10 @@ body {
         return faceColors[(normalSign > 0 ? 'p' : 'n') + normalAxis];
       });
       solvedColors = nodeColors.slice();
+	  centerSlot = {};
+nodes.forEach((n, i) => {
+  if (nz(n.cube.pos) === 1) centerSlot[faceKey(n.cube.normalAxis, n.cube.normalSign)] = i;
+});
     }
 
     class Ring {
@@ -1169,6 +1250,7 @@ body {
       clearHistoryBtn.disabled = window.syncBusy() || (history.length === 0 && future.length === 0);
       updateSolvedStatus(); updateHistoryUI();
       const pending = moveQueue.map(formatMove).join(' '); queueLineEl.textContent = pending ? `Queued: ${pending}` : (future.length ? `Redo available: ${future.length}` : '');
+	  updateAlgoHint();
     }
 
     scrambleBtn.addEventListener('click', () => scramblePuzzle(30));
@@ -1199,54 +1281,58 @@ body {
       return '#000000'; // Fallback
     }
 
-    function drawFaceLabels() {
-      if (!crs || crs.length === 0 || !window.__nodeLookup) return;
-      
-      // Dynamically look up the live color currently rendered at each of the 6 visual centers
-      const cR = hexToRgba(getColorAtVisualCenter('1,0,0|x|1'), 0.85);
-      const cL = hexToRgba(getColorAtVisualCenter('-1,0,0|x|-1'), 0.85);
-      const cU = hexToRgba(getColorAtVisualCenter('0,1,0|y|1'), 0.85);
-      const cD = hexToRgba(getColorAtVisualCenter('0,-1,0|y|-1'), 0.85);
-      const cF = hexToRgba(getColorAtVisualCenter('0,0,1|z|1'), 0.85);
-      const cB = hexToRgba(getColorAtVisualCenter('0,0,-1|z|-1'), 0.85);
+// Fixed on-screen face centers. Each letter is drawn at the center of that
+// screen face, so F always sits on the front-center position of the diagram.
+const FACE_SLOTS = [
+  { key: '1,0,0|x|1',   letter: 'R' },
+  { key: '-1,0,0|x|-1', letter: 'L' },
+  { key: '0,1,0|y|1',   letter: 'U' },
+  { key: '0,-1,0|y|-1', letter: 'D' },
+  { key: '0,0,1|z|1',   letter: 'F' },
+  { key: '0,0,-1|z|-1', letter: 'B' }
+];
 
-      // Coordinates perfectly mapped to the 6 intersection clusters from the reference image
-      const faces = [
-        // R: Top-Center inner cluster
-        { label: 'R', x: 0, y: -125, color: cR },
-        
-        // L: Bottom outer cluster
-        { label: 'L', x: 0, y: 195, color: cL },
-        
-        // D: Top-Left outer cluster
-        { label: 'D', x: -168, y: -100, color: cD },
-        
-        // U: Bottom-Right inner cluster
-        { label: 'U', x: 104, y: 74, color: cU },
-        
-        // B: Top-Right outer cluster
-        { label: 'B', x: 168, y: -100, color: cB },
-        
-        // F: Bottom-Left inner cluster
-        { label: 'F', x: -104, y: 74, color: cF }
-      ];
+function roundedRectPath(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 
-      // Using a slightly smaller font size to match the subtle layout
-      ctx.font = '800 26px Inter, ui-sans-serif, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      
-      for (const face of faces) {
-        // Subtle outline to ensure lighter colors (like yellow/white) are legible
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
-        ctx.lineWidth = 4;
-        ctx.strokeText(face.label, face.x, face.y);
-        
-        // Semi-transparent dynamic colored fill
-        ctx.fillStyle = face.color;
-        ctx.fillText(face.label, face.x, face.y);
-      }
-    }
+function labelTextColor(hex) {
+  // Dark text on light stickers (white, yellow), white text on the rest
+  return hex === '#ffffff' || hex === '#ffd500' ? '#0f172a' : '#ffffff';
+}
+
+function drawFaceLabels() {
+  if (!nodes.length || !window.__nodeLookup) return;
+
+  ctx.font = '800 9px Inter, ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (const slot of FACE_SLOTS) {
+    const idx = window.__nodeLookup.get(slot.key);
+    if (idx === undefined || !nodes[idx]) continue;
+    const p = nodes[idx];
+    const color = nodeColors[idx];
+
+    // Same radius as the sticker chip, so the badge covers it exactly
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, CHIP_R, 0, TWO_PI);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = labelTextColor(color);
+    ctx.fillText(slot.letter, p.x, p.y + 0.5);
+  }
+}
 
     // Global Hook for Three.js render loop to run 2D natively
     window.render2D = function() {
@@ -1262,13 +1348,12 @@ body {
       const my = pointerY - cHeight / 2;
       updateHover(mx, my);
       
-	  drawFaceLabels(); // <-- ADD THIS LINE HERE
-	  
       drawRings();
       drawStaticChips();
       update2DAnimation();
       drawHoverIndicator();
       
+	  drawFaceLabels(); // <-- ADD THIS LINE HERE
       ctx.restore();
     }
 
